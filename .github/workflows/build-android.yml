@@ -1,0 +1,87 @@
+name: Build Freeloid Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Freeloid and apply Android patch
+        run: |
+          unzip -q freeloid.zip
+          cd freeloid
+
+          cat << 'EOF' >> Cargo.toml
+
+          [lib]
+          name = "freeloid"
+          crate-type = ["cdylib", "rlib"]
+
+          [[bin]]
+          name = "freeloid"
+          path = "src/main.rs"
+
+          [target.'cfg(target_os = "android")'.dependencies]
+          android-activity = { version = "0.6", features = ["native-activity"] }
+          eframe = { version = "*", features = ["android-native-activity"] }
+          winit = { version = "*", features = ["android-native-activity"] }
+
+          [package.metadata.android]
+          package = "com.freeloid.app"
+          label = "Freeloid"
+          build_targets = ["aarch64-linux-android"]
+          min_sdk_version = 23
+          target_sdk_version = 34
+          EOF
+
+          cat << 'EOF' > src/lib.rs
+          #[cfg(target_os = "android")]
+          use winit::platform::android::activity::AndroidApp;
+
+          #[cfg(target_os = "android")]
+          #[no_mangle]
+          fn android_main(app: AndroidApp) {
+              android_logger::init_once(
+                  android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+              );
+              let mut options = eframe::NativeOptions::default();
+              options.android_app = Some(app);
+              eframe::run_native(
+                  "Freeloid",
+                  options,
+                  Box::new(|cc| Ok(Box::new(crate::FreeloidApp::new(cc)))),
+              )
+              .expect("Failed to start eframe on Android");
+          }
+          EOF
+
+      - name: Install Rust & Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK 26 & cargo-apk
+        run: |
+          sdkmanager "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+          cargo install cargo-apk
+
+      - name: Build Release APK
+        working-directory: freeloid
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+        run: cargo apk build --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: freeloid-android-apk
+          path: freeloid/target/release/apk/*.apk
