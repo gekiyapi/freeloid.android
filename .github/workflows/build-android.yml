@@ -128,9 +128,8 @@ jobs:
           with open("src/main.rs", "r", encoding="utf-8") as f:
               main_code = f.read()
 
-          # 1. Remove atributos globais #![...] e renomeia fn main()
+          # 1. Remove atributos globais #![...]
           body = re.sub(r'^\s*#!\[.*?\]\s*$', '', main_code, flags=re.MULTILINE)
-          body = re.sub(r'\bfn\s+main\s*\(', 'fn desktop_main(', body, count=1)
 
           # 2. Corrige o comando 'command.arg(path)...' que só existe no desktop
           body = re.sub(
@@ -139,22 +138,26 @@ jobs:
               body
           )
 
-          # 3. Extrai exatamente o bloco Box::new(|cc| ...) do eframe::run_native original do main.rs
-          run_match = re.search(r'eframe::run_native\s*\([\s\S]*?Box::new\(\s*\|cc\|\s*([\s\S]*?)\)\s*,?\s*\)\s*;', body)
-          if run_match:
-              creator_expr = run_match.group(1).strip()
-              # Limpa variáveis locais da linha de comando se existirem
-              creator_expr = re.sub(r'startup_project\b', 'None', creator_expr)
-              creator_expr = re.sub(r'cli_args\b', 'Default::default()', creator_expr)
-          else:
-              # Fallback: procura a struct que implementa eframe::App
-              app_match = re.search(r'impl\s+eframe::App\s+for\s+([A-Za-z0-9_:]+)', body)
-              app_name = app_match.group(1) if app_match else "FreeloidApp"
-              creator_expr = f"Ok(Box::new({app_name}::new(cc, None)))"
+          # 3. Extrai o corpo inteiro de fn main() e substitui apenas a chamada eframe::run_native para usar options.android_app = Some(app)
+          main_match = re.search(r'fn\s+main\s*\(\s*\)\s*(?:->\s*[^{]+)?\{([\s\S]*)\}\s*$', body)
+          if main_match:
+              before_main = body[:main_match.start()]
+              main_body = main_match.group(1)
+              # Ignora single_instance no Android se houver
+              main_body = re.sub(r'.*single_instance.*\n?', '', main_body)
+              # Injeta options.android_app = Some(app); logo antes de eframe::run_native(
+              main_body = re.sub(
+                  r'eframe::run_native\s*\(\s*([^,]+),\s*([^,]+),',
+                  r'{ let mut _opts = \2; _opts.android_app = Some(app); eframe::run_native(\1, _opts,',
+                  main_body,
+                  count=1
+              )
+              # Fecha a chave extra aberta no eframe::run_native
+              main_body = re.sub(r'(\)\s*;?\s*)$', r') }\1', main_body, count=1)
 
-          print("Expressão de inicialização detectada:", creator_expr)
+              android_entry = f"""
+          {before_main}
 
-          android_entry = f"""
           #[cfg(target_os = "android")]
           use winit::platform::android::activity::AndroidApp;
 
@@ -164,19 +167,14 @@ jobs:
               android_logger::init_once(
                   android_logger::Config::default().with_max_level(log::LevelFilter::Info),
               );
-              let mut options = eframe::NativeOptions::default();
-              options.android_app = Some(app);
-              eframe::run_native(
-                  "Freeloid",
-                  options,
-                  Box::new(|cc| {creator_expr}),
-              )
-              .expect("Failed to start eframe on Android");
+              {main_body}
           }}
           """
+          else:
+              android_entry = body
 
           with open("src/lib.rs", "w", encoding="utf-8") as f:
-              f.write("#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]\n" + body + "\n" + android_entry)
+              f.write("#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]\n" + android_entry)
           PY
 
       - name: Install Rust & Android target
@@ -212,3 +210,4 @@ jobs:
         with:
           name: freeloid-android-apk
           path: freeloid/target/release/apk/*.apk
+
