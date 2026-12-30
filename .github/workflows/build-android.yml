@@ -92,7 +92,7 @@ jobs:
           lines = []
           for line in toml.splitlines():
               if line.strip().startswith("eframe") and "features" in line:
-                  line = line.replace("features = [", 'features = ["android-native-activity", ')
+                  line = line.replace("features = [", 'features = ["android-game-activity", ')
               lines.append(line)
           toml = "\n".join(lines)
 
@@ -102,10 +102,10 @@ jobs:
           crate-type = ["cdylib", "rlib"]
 
           [target.'cfg(target_os = "android")'.dependencies]
-          android-activity = { version = "0.6", features = ["native-activity"] }
+          android-activity = { version = "0.6", features = ["game-activity"] }
           android_logger = "0.14"
           log = "0.4"
-          winit = { version = "0.30.13", features = ["android-native-activity"] }
+          winit = { version = "0.30.13", features = ["android-game-activity"] }
 
           [package.metadata.android]
           package = "com.freeloid.app"
