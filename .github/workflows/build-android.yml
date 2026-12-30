@@ -63,8 +63,7 @@ jobs:
           #[derive(Default, Clone)]
           pub struct MessageDialog;
 
-          #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-          pub enum MessageLevel { Info, Warning, Error }
+          #[derive(Debug, Clone, PartialEq, Eq)]
 
           #[derive(Debug, Clone, Copy, PartialEq, Eq)]
           pub enum MessageButtons { Ok, OkCancel, YesNo, YesNoCancel }
