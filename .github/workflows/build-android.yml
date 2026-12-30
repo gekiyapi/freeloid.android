@@ -23,8 +23,11 @@ jobs:
           fi
           cd freeloid
 
-          # Gera a chave de assinatura obrigatória para o APK release
           keytool -genkey -v -keystore release.keystore -alias freeloid -keyalg RSA -keysize 2048 -validity 10000 -storepass freeloid123 -keypass freeloid123 -dname "CN=Freeloid, OU=Dev, O=Freeloid, L=App, S=App, C=BR"
+
+          # Prepara o ícone oficial do Freeloid no formato Android res/mipmap
+          mkdir -p res/mipmap-xxxhdpi
+          cp assets/freeloid-logo-cropped.png res/mipmap-xxxhdpi/ic_launcher.png || cp assets/freeloid-logo.png res/mipmap-xxxhdpi/ic_launcher.png
 
           RFD_VER=$(grep -A 2 'name = "rfd"' Cargo.lock | grep 'version =' | head -n 1 | cut -d '"' -f 2)
           [ -z "$RFD_VER" ] && RFD_VER="0.17.2"
@@ -83,7 +86,10 @@ jobs:
           }
           EOF
 
+          # Usa native-activity (sem precisar de Java GameActivity) e desativa accesskit no eframe
           python3 - << 'PY'
+          import re
+
           with open("Cargo.toml", "r", encoding="utf-8") as f:
               toml = f.read()
 
@@ -94,8 +100,11 @@ jobs:
 
           lines = []
           for line in toml.splitlines():
-              if line.strip().startswith("eframe") and "features" in line:
-                  line = line.replace("features = [", 'features = ["android-game-activity", ')
+              if line.strip().startswith("eframe") and "{" in line:
+                  line = re.sub(r'default-features\s*=\s*true', 'default-features = false', line)
+                  if "default-features" not in line:
+                      line = line.replace("{", "{ default-features = false, ")
+                  line = line.replace("features = [", 'features = ["android-native-activity", "default_fonts", "glow", ')
               lines.append(line)
           toml = "\n".join(lines)
 
@@ -105,14 +114,16 @@ jobs:
           crate-type = ["cdylib", "rlib"]
 
           [target.'cfg(target_os = "android")'.dependencies]
-          android-activity = { version = "0.6", features = ["game-activity"] }
+          android-activity = { version = "0.6", features = ["native-activity"] }
           android_logger = "0.14"
           log = "0.4"
-          winit = { version = "0.30.13", features = ["android-game-activity"] }
+          winit = { version = "0.30.13", features = ["android-native-activity"] }
 
           [package.metadata.android]
           package = "com.freeloid.app"
           label = "Freeloid"
+          icon = "@mipmap/ic_launcher"
+          resources = "res"
           build_targets = ["aarch64-linux-android"]
 
           [package.metadata.android.sdk]
