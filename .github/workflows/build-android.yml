@@ -1,4 +1,4 @@
-name: Build Freeloid Android APK
+name: Build Freeloid v3 Mobile Port APK
 
 on:
   push:
@@ -14,18 +14,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Freeloid and apply Android patch
+      - name: Clone Freeloid v3 (with V4) and apply Mobile Port patch
         run: |
-          unzip -q freeloid-main.zip
-          if [ ! -d "freeloid" ]; then
-            SUBDIR=$(find . -maxdepth 2 -name "Cargo.toml" -exec dirname {} \; | head -n 1)
-            mv "$SUBDIR" freeloid
-          fi
+          rm -rf freeloid
+          git clone --depth 1 https://git.freeloid.com/irratium/freeloid.git freeloid
           cd freeloid
 
           keytool -genkey -v -keystore release.keystore -alias freeloid -keyalg RSA -keysize 2048 -validity 10000 -storepass freeloid123 -keypass freeloid123 -dname "CN=Freeloid, OU=Dev, O=Freeloid, L=App, S=App, C=BR"
 
-          # Prepara o ícone oficial do Freeloid no formato Android res/mipmap
           mkdir -p res/mipmap-xxxhdpi
           cp assets/freeloid-logo-cropped.png res/mipmap-xxxhdpi/ic_launcher.png || cp assets/freeloid-logo.png res/mipmap-xxxhdpi/ic_launcher.png
 
@@ -47,21 +43,85 @@ jobs:
           #![allow(dead_code, unused_variables, unused_mut)]
           use std::path::{Path, PathBuf};
 
+          fn mobile_freeloid_dir() -> PathBuf {
+              let dir = PathBuf::from("/storage/emulated/0/Download/Freeloid");
+              let _ = std::fs::create_dir_all(&dir);
+              dir
+          }
+
           #[derive(Default, Clone)]
-          pub struct FileDialog;
+          pub struct FileDialog {
+              filters: Vec<String>,
+          }
 
           impl FileDialog {
-              pub fn new() -> Self { Self }
+              pub fn new() -> Self { Self::default() }
               pub fn set_title(self, _: impl Into<String>) -> Self { self }
               pub fn set_directory(self, _: impl AsRef<Path>) -> Self { self }
               pub fn set_file_name(self, _: impl Into<String>) -> Self { self }
-              pub fn add_filter(self, _: impl Into<String>, _: &[impl ToString]) -> Self { self }
+              pub fn add_filter(mut self, _: impl Into<String>, exts: &[impl ToString]) -> Self {
+                  for e in exts {
+                      self.filters.push(e.to_string().to_lowercase());
+                  }
+                  self
+              }
               pub fn set_parent(self, _: &impl raw_window_handle::HasWindowHandle) -> Self { self }
-              pub fn pick_file(self) -> Option<PathBuf> { None }
-              pub fn pick_files(self) -> Option<Vec<PathBuf>> { None }
-              pub fn pick_folder(self) -> Option<PathBuf> { None }
-              pub fn pick_folders(self) -> Option<Vec<PathBuf>> { None }
-              pub fn save_file(self) -> Option<PathBuf> { None }
+
+              pub fn pick_file(self) -> Option<PathBuf> {
+                  let dir = mobile_freeloid_dir();
+                  if let Ok(entries) = std::fs::read_dir(&dir) {
+                      for entry in entries.flatten() {
+                          let path = entry.path();
+                          if path.is_file() {
+                              if self.filters.is_empty() {
+                                  return Some(path);
+                              }
+                              if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+                                  if self.filters.iter().any(|f| f == &ext.to_lowercase()) {
+                                      return Some(path);
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  None
+              }
+
+              pub fn pick_files(self) -> Option<Vec<PathBuf>> {
+                  self.pick_file().map(|p| vec![p])
+              }
+
+              pub fn pick_folder(self) -> Option<PathBuf> {
+                  let dir = mobile_freeloid_dir();
+                  if let Ok(entries) = std::fs::read_dir(&dir) {
+                      for entry in entries.flatten() {
+                          let path = entry.path();
+                          if path.is_dir() {
+                              return Some(path);
+                          }
+                      }
+                  }
+                  Some(dir)
+              }
+
+              pub fn pick_folders(self) -> Option<Vec<PathBuf>> {
+                  let dir = mobile_freeloid_dir();
+                  let mut folders = Vec::new();
+                  if let Ok(entries) = std::fs::read_dir(&dir) {
+                      for entry in entries.flatten() {
+                          let path = entry.path();
+                          if path.is_dir() {
+                              folders.push(path);
+                          }
+                      }
+                  }
+                  if folders.is_empty() { Some(vec![dir]) } else { Some(folders) }
+              }
+
+              pub fn save_file(self) -> Option<PathBuf> {
+                  let dir = mobile_freeloid_dir();
+                  Some(dir.join("projeto_salvo.loid"))
+              }
           }
 
           #[derive(Default, Clone)]
@@ -86,7 +146,6 @@ jobs:
           }
           EOF
 
-          # Usa native-activity (sem precisar de Java GameActivity) e desativa accesskit no eframe
           python3 - << 'PY'
           import re
 
@@ -125,6 +184,22 @@ jobs:
           icon = "@mipmap/ic_launcher"
           resources = "res"
           build_targets = ["aarch64-linux-android"]
+
+          [[package.metadata.android.uses_permission]]
+          name = "android.permission.READ_EXTERNAL_STORAGE"
+
+          [[package.metadata.android.uses_permission]]
+          name = "android.permission.WRITE_EXTERNAL_STORAGE"
+
+          [[package.metadata.android.uses_permission]]
+          name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+          [[package.metadata.android.uses_permission]]
+          name = "android.permission.RECORD_AUDIO"
+
+          [package.metadata.android.application.activity]
+          screen_orientation = "landscape"
+          theme = "@android:style/Theme.NoTitleBar.Fullscreen"
 
           [package.metadata.android.sdk]
           min_sdk_version = 26
@@ -172,56 +247,9 @@ jobs:
               app_creator: eframe::AppCreator<'_>,
           ) -> eframe::Result {
               native_options.android_app = Some(app);
+              native_options.viewport = native_options.viewport.with_fullscreen(true);
               eframe::run_native(app_name, native_options, app_creator)
           }
 
           #[cfg(target_os = "android")]
           #[unsafe(no_mangle)]
-          fn android_main(app: winit::platform::android::activity::AndroidApp) {
-              android_logger::init_once(
-                  android_logger::Config::default().with_max_level(log::LevelFilter::Info),
-              );
-              let _ = android_main_inner(app);
-          }
-          """
-
-          with open("src/lib.rs", "w", encoding="utf-8") as f:
-              f.write("#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]\n" + body + "\n" + helper)
-          PY
-
-      - name: Install Rust & Android target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Install cargo-apk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-apk
-
-      - name: Build Release APK
-        working-directory: freeloid
-        env:
-          CARGO_TERM_COLOR: never
-        run: |
-          SDKMANAGER=$(find /usr/local/lib/android/sdk/cmdline-tools -name "sdkmanager" | head -n 1)
-          yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
-          NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/2* | sort -V | tail -n 1)
-          export ANDROID_NDK_ROOT="$NDK_DIR"
-          export ANDROID_NDK_HOME="$NDK_DIR"
-          export RUSTFLAGS="-C link-arg=-lc++_shared -C link-arg=-Wl,--allow-multiple-definition"
-          cargo update -p rfd
-          set -o pipefail
-          cargo apk build --release --lib 2>&1 | tee build.log
-
-      - name: Show exact error if failed
-        if: failure()
-        working-directory: freeloid
-        run: tail -n 30 build.log
-
-      - name: Upload APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: freeloid-android-apk
-          path: freeloid/target/release/apk/*.apk
