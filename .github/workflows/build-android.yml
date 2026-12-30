@@ -128,53 +128,54 @@ jobs:
           with open("src/main.rs", "r", encoding="utf-8") as f:
               main_code = f.read()
 
-          # 1. Remove atributos globais #![...]
           body = re.sub(r'^\s*#!\[.*?\]\s*$', '', main_code, flags=re.MULTILINE)
 
-          # 2. Corrige o comando 'command.arg(path)...' que só existe no desktop
+          # Corrige o comando 'command.arg(path)...' que só existe no desktop
           body = re.sub(
               r'(\bcommand\s*\.\s*arg\s*\(\s*path\s*\)[\s\S]*?\.map_err\(\|error\| error\.to_string\(\)\))',
               r'#[cfg(not(target_os = "android"))]\n    {\n        \1\n    }\n    #[cfg(target_os = "android")]\n    unreachable!()',
               body
           )
 
-          # 3. Extrai o corpo inteiro de fn main() e substitui apenas a chamada eframe::run_native para usar options.android_app = Some(app)
-          main_match = re.search(r'fn\s+main\s*\(\s*\)\s*(?:->\s*[^{]+)?\{([\s\S]*)\}\s*$', body)
-          if main_match:
-              before_main = body[:main_match.start()]
-              main_body = main_match.group(1)
-              # Ignora single_instance no Android se houver
-              main_body = re.sub(r'.*single_instance.*\n?', '', main_body)
-              # Injeta options.android_app = Some(app); logo antes de eframe::run_native(
-              main_body = re.sub(
-                  r'eframe::run_native\s*\(\s*([^,]+),\s*([^,]+),',
-                  r'{ let mut _opts = \2; _opts.android_app = Some(app); eframe::run_native(\1, _opts,',
-                  main_body,
-                  count=1
-              )
-              # Fecha a chave extra aberta no eframe::run_native
-              main_body = re.sub(r'(\)\s*;?\s*)$', r') }\1', main_body, count=1)
+          # Wrapper seguro de eframe::run_native que injeta android_app sem mexer em chaves/parênteses
+          body = body.replace("eframe::run_native(", "android_run_native(app.clone(), ")
 
-              android_entry = f"""
-          {before_main}
+          # Transforma fn main() em fn android_main_inner(app: AndroidApp)
+          body = re.sub(
+              r'\bfn\s+main\s*\(\s*\)\s*(?:->\s*[^{]+)?\{',
+              '#[cfg(target_os = "android")]\nfn android_main_inner(app: winit::platform::android::activity::AndroidApp) -> Result<(), Box<dyn std::error::Error>> {',
+              body,
+              count=1
+          )
+          # Garante retorno Ok(()) caso fn main() original não retornasse Result
+          body = body.rstrip()
+          if body.endswith("}"):
+              body = body[:-1] + "\n    Ok(())\n}"
 
+          helper = """
           #[cfg(target_os = "android")]
-          use winit::platform::android::activity::AndroidApp;
+          fn android_run_native(
+              app: winit::platform::android::activity::AndroidApp,
+              app_name: &str,
+              mut native_options: eframe::NativeOptions,
+              app_creator: eframe::AppCreator<'_>,
+          ) -> eframe::Result {
+              native_options.android_app = Some(app);
+              eframe::run_native(app_name, native_options, app_creator)
+          }
 
           #[cfg(target_os = "android")]
           #[unsafe(no_mangle)]
-          fn android_main(app: AndroidApp) {{
+          fn android_main(app: winit::platform::android::activity::AndroidApp) {
               android_logger::init_once(
                   android_logger::Config::default().with_max_level(log::LevelFilter::Info),
               );
-              {main_body}
-          }}
+              let _ = android_main_inner(app);
+          }
           """
-          else:
-              android_entry = body
 
           with open("src/lib.rs", "w", encoding="utf-8") as f:
-              f.write("#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]\n" + android_entry)
+              f.write("#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]\n" + body + "\n" + helper)
           PY
 
       - name: Install Rust & Android target
@@ -199,10 +200,10 @@ jobs:
           set -o pipefail
           cargo apk build --release 2>&1 | tee build.log
 
-      - name: Show tail of error if failed
+      - name: Show exact error if failed
         if: failure()
         working-directory: freeloid
-        run: test -f build.log && tail -n 45 build.log || echo "Sem log gerado"
+        run: grep -n -C 5 "^error" build.log | tail -n 45 || tail -n 45 build.log
 
       - name: Upload APK artifact
         if: success()
@@ -210,4 +211,3 @@ jobs:
         with:
           name: freeloid-android-apk
           path: freeloid/target/release/apk/*.apk
-
