@@ -23,12 +23,16 @@ jobs:
           fi
           cd freeloid
 
-          # 1. Cria o stub do 'rfd' para compilar no Android sem erro
+          # 1. Descobre a versão exata do rfd no Cargo.lock e cria o stub compatível
+          RFD_VER=$(grep -A 2 'name = "rfd"' Cargo.lock | grep 'version =' | head -n 1 | cut -d '"' -f 2)
+          [ -z "$RFD_VER" ] && RFD_VER="0.15.4"
+          echo "Versão do rfd detectada no Cargo.lock: $RFD_VER"
+
           mkdir -p android_stubs/rfd/src
-          cat << 'EOF' > android_stubs/rfd/Cargo.toml
+          cat << EOF > android_stubs/rfd/Cargo.toml
           [package]
           name = "rfd"
-          version = "0.15.4"
+          version = "$RFD_VER"
           edition = "2021"
 
           [dependencies]
@@ -166,6 +170,7 @@ jobs:
           NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/2* | sort -V | tail -n 1)
           export ANDROID_NDK_ROOT="$NDK_DIR"
           export ANDROID_NDK_HOME="$NDK_DIR"
+          cargo update -p rfd
           cargo apk build --release
 
       - name: Upload APK artifact
