@@ -25,7 +25,7 @@ jobs:
 
           # 1. Descobre a versão exata do rfd no Cargo.lock e cria o stub compatível
           RFD_VER=$(grep -A 2 'name = "rfd"' Cargo.lock | grep 'version =' | head -n 1 | cut -d '"' -f 2)
-          [ -z "$RFD_VER" ] && RFD_VER="0.15.4"
+          [ -z "$RFD_VER" ] && RFD_VER="0.17.2"
           echo "Versão do rfd detectada no Cargo.lock: $RFD_VER"
 
           mkdir -p android_stubs/rfd/src
@@ -63,12 +63,13 @@ jobs:
           #[derive(Default, Clone)]
           pub struct MessageDialog;
 
-          #[derive(Debug, Clone, PartialEq, Eq)]
+          #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+          pub enum MessageLevel { Info, Warning, Error }
 
           #[derive(Debug, Clone, Copy, PartialEq, Eq)]
           pub enum MessageButtons { Ok, OkCancel, YesNo, YesNoCancel }
 
-          #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+          #[derive(Debug, Clone, PartialEq, Eq)]
           pub enum MessageDialogResult { Yes, No, Ok, Cancel, Custom(String) }
 
           impl MessageDialog {
@@ -155,6 +156,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: freeloid
 
       - name: Install cargo-apk
         uses: taiki-e/install-action@v2
