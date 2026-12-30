@@ -14,7 +14,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Freeloid and inspect source
+      - name: Extract Freeloid and apply Android patch
         run: |
           unzip -q freeloid-main.zip
           if [ ! -d "freeloid" ]; then
@@ -23,12 +23,72 @@ jobs:
           fi
           cd freeloid
 
-          # 1. Remove linhas antigas de [lib] ou [package.metadata.android] se existirem e adiciona as corretas
+          # 1. Cria um crate substituto (stub) para o 'rfd' compilar no Android sem erro
+          mkdir -p android_stubs/rfd/src
+          cat << 'EOF' > android_stubs/rfd/Cargo.toml
+          [package]
+          name = "rfd"
+          version = "0.15.4"
+          edition = "2021"
+          EOF
+
+          cat << 'EOF' > android_stubs/rfd/src/lib.rs
+          #![allow(dead_code, unused_variables, unused_mut)]
+          use std::path::{Path, PathBuf};
+
+          #[derive(Default, Clone)]
+          pub struct FileDialog;
+
+          impl FileDialog {
+              pub fn new() -> Self { Self }
+              pub fn set_title(self, _: impl Into<String>) -> Self { self }
+              pub fn set_directory(self, _: impl AsRef<Path>) -> Self { self }
+              pub fn set_file_name(self, _: impl Into<String>) -> Self { self }
+              pub fn add_filter(self, _: impl Into<String>, _: &[impl ToString]) -> Self { self }
+              pub fn set_parent(self, _: &impl raw_window_handle::HasWindowHandle) -> Self { self }
+              pub fn pick_file(self) -> Option<PathBuf> { None }
+              pub fn pick_files(self) -> Option<Vec<PathBuf>> { None }
+              pub fn pick_folder(self) -> Option<PathBuf> { None }
+              pub fn pick_folders(self) -> Option<Vec<PathBuf>> { None }
+              pub fn save_file(self) -> Option<PathBuf> { None }
+          }
+
+          #[derive(Default, Clone)]
+          pub struct MessageDialog;
+
+          #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+          pub enum MessageLevel { Info, Warning, Error }
+
+          #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+          pub enum MessageButtons { Ok, OkCancel, YesNo, YesNoCancel }
+
+          #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+          pub enum MessageDialogResult { Yes, No, Ok, Cancel, Custom(String) }
+
+          impl MessageDialog {
+              pub fn new() -> Self { Self }
+              pub fn set_title(self, _: impl Into<String>) -> Self { self }
+              pub fn set_description(self, _: impl Into<String>) -> Self { self }
+              pub fn set_level(self, _: MessageLevel) -> Self { self }
+              pub fn set_buttons(self, _: MessageButtons) -> Self { self }
+              pub fn show(self) -> MessageDialogResult { MessageDialogResult::Ok }
+          }
+          EOF
+
+          cat << 'EOF' >> android_stubs/rfd/Cargo.toml
+          [dependencies]
+          raw-window-handle = "0.6"
+          EOF
+
+          # 2. Atualiza Cargo.toml com patch do rfd e configurações Android
           cat << 'EOF' >> Cargo.toml
 
           [lib]
           name = "freeloid"
           crate-type = ["cdylib", "rlib"]
+
+          [patch.crates-io]
+          rfd = { path = "android_stubs/rfd" }
 
           [target.'cfg(target_os = "android")'.dependencies]
           android-activity = { version = "0.6", features = ["native-activity"] }
@@ -47,12 +107,11 @@ jobs:
           compile_sdk_version = 34
           EOF
 
-          # 2. Cria src/lib.rs reaproveitando os módulos reais do src/main.rs
+          # 3. Cria src/lib.rs reaproveitando os módulos reais do src/main.rs
           python3 - << 'PY'
           with open("src/main.rs", "r", encoding="utf-8") as f:
               main_code = f.read()
 
-          # Extrai apenas as declarações de módulos (mod ...;) do main.rs
           mod_lines = [line for line in main_code.splitlines() if line.strip().startswith("mod ") or line.strip().startswith("pub mod ")]
           mods_block = "\n".join(mod_lines)
 
