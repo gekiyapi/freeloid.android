@@ -14,7 +14,11 @@ jobs:
 
       - name: Extract Freeloid and apply Android patch
         run: |
-          unzip -q freeloid.zip
+          unzip -q freeloid-main.zip
+          if [ ! -d "freeloid" ]; then
+            SUBDIR=$(find . -maxdepth 2 -name "Cargo.toml" -exec dirname {} \; | head -n 1)
+            mv "$SUBDIR" freeloid
+          fi
           cd freeloid
 
           cat << 'EOF' >> Cargo.toml
