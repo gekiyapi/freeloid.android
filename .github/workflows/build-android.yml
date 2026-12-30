@@ -137,20 +137,16 @@ jobs:
               body
           )
 
-          # Wrapper seguro de eframe::run_native que injeta android_app sem mexer em chaves/parênteses
+          # Wrapper seguro de eframe::run_native que injeta android_app
           body = body.replace("eframe::run_native(", "android_run_native(app.clone(), ")
 
-          # Transforma fn main() em fn android_main_inner(app: AndroidApp)
+          # Mantém exatamente o tipo de retorno original de fn main() sem forçar Ok(()) extra
           body = re.sub(
-              r'\bfn\s+main\s*\(\s*\)\s*(?:->\s*[^{]+)?\{',
-              '#[cfg(target_os = "android")]\nfn android_main_inner(app: winit::platform::android::activity::AndroidApp) -> Result<(), Box<dyn std::error::Error>> {',
+              r'\bfn\s+main\s*\(\s*\)',
+              '#[cfg(target_os = "android")]\nfn android_main_inner(app: winit::platform::android::activity::AndroidApp)',
               body,
               count=1
           )
-          # Garante retorno Ok(()) caso fn main() original não retornasse Result
-          body = body.rstrip()
-          if body.endswith("}"):
-              body = body[:-1] + "\n    Ok(())\n}"
 
           helper = """
           #[cfg(target_os = "android")]
@@ -203,7 +199,7 @@ jobs:
       - name: Show exact error if failed
         if: failure()
         working-directory: freeloid
-        run: grep -n -C 5 "^error" build.log | tail -n 45 || tail -n 45 build.log
+        run: grep -n -A 15 "^error\[" build.log | head -n 35
 
       - name: Upload APK artifact
         if: success()
