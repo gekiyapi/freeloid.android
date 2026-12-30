@@ -14,7 +14,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Freeloid and apply Android patch
+      - name: Extract Freeloid and inspect source
         run: |
           unzip -q freeloid-main.zip
           if [ ! -d "freeloid" ]; then
@@ -23,6 +23,7 @@ jobs:
           fi
           cd freeloid
 
+          # 1. Remove linhas antigas de [lib] ou [package.metadata.android] se existirem e adiciona as corretas
           cat << 'EOF' >> Cargo.toml
 
           [lib]
@@ -31,24 +32,39 @@ jobs:
 
           [target.'cfg(target_os = "android")'.dependencies]
           android-activity = { version = "0.6", features = ["native-activity"] }
-          eframe = { version = "*", features = ["android-native-activity"] }
-          winit = { version = "*", features = ["android-native-activity"] }
+          android_logger = "0.14"
+          log = "0.4"
+          eframe = { version = "0.28.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }
 
           [package.metadata.android]
           package = "com.freeloid.app"
           label = "Freeloid"
           build_targets = ["aarch64-linux-android"]
-          min_sdk_version = 23
+
+          [package.metadata.android.sdk]
+          min_sdk_version = 24
           target_sdk_version = 34
+          compile_sdk_version = 34
           EOF
 
-          cat << 'EOF' > src/lib.rs
+          # 2. Cria src/lib.rs reaproveitando os módulos reais do src/main.rs
+          python3 - << 'PY'
+          with open("src/main.rs", "r", encoding="utf-8") as f:
+              main_code = f.read()
+
+          # Extrai apenas as declarações de módulos (mod ...;) do main.rs
+          mod_lines = [line for line in main_code.splitlines() if line.strip().startswith("mod ") or line.strip().startswith("pub mod ")]
+          mods_block = "\n".join(mod_lines)
+
+          lib_code = f"""#![allow(dead_code, unused_imports)]
+          {mods_block}
+
           #[cfg(target_os = "android")]
           use winit::platform::android::activity::AndroidApp;
 
           #[cfg(target_os = "android")]
           #[no_mangle]
-          fn android_main(app: AndroidApp) {
+          fn android_main(app: AndroidApp) {{
               android_logger::init_once(
                   android_logger::Config::default().with_max_level(log::LevelFilter::Info),
               );
@@ -57,11 +73,14 @@ jobs:
               eframe::run_native(
                   "Freeloid",
                   options,
-                  Box::new(|cc| Ok(Box::new(crate::FreeloidApp::new(cc)))),
+                  Box::new(|cc| Ok(Box::new(app_ui::VocalSynthApp::new(cc, None)))),
               )
               .expect("Failed to start eframe on Android");
-          }
-          EOF
+          }}
+          """
+          with open("src/lib.rs", "w", encoding="utf-8") as f:
+              f.write(lib_code)
+          PY
 
       - name: Install Rust & Android target
         uses: dtolnay/rust-toolchain@stable
@@ -77,9 +96,8 @@ jobs:
         working-directory: freeloid
         run: |
           SDKMANAGER=$(find /usr/local/lib/android/sdk/cmdline-tools -name "sdkmanager" | head -n 1)
-          yes | "$SDKMANAGER" "platforms;android-34" > /dev/null
-          NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)
-          echo "Usando NDK: $NDK_DIR"
+          yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/2* | sort -V | tail -n 1)
           export ANDROID_NDK_ROOT="$NDK_DIR"
           export ANDROID_NDK_HOME="$NDK_DIR"
           cargo apk build --release
