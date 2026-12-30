@@ -17,7 +17,7 @@ jobs:
       - name: Clone Freeloid v3 (with V4) and apply Mobile Port patch
         run: |
           rm -rf freeloid
-          git clone --depth 1 https://git.freeloid.com/irratium/freeloid.git freeloid
+          git clone --depth 1 https://freeloid.com freeloid
           cd freeloid
 
           keytool -genkey -v -keystore release.keystore -alias freeloid -keyalg RSA -keysize 2048 -validity 10000 -storepass freeloid123 -keypass freeloid123 -dname "CN=Freeloid, OU=Dev, O=Freeloid, L=App, S=App, C=BR"
@@ -167,7 +167,7 @@ jobs:
               lines.append(line)
           toml = "\n".join(lines)
 
-          extra_toml = """
+          extra_toml = '''
           [lib]
           name = "freeloid"
           crate-type = ["cdylib", "rlib"]
@@ -209,7 +209,7 @@ jobs:
           [package.metadata.android.signing.release]
           path = "release.keystore"
           keystore_password = "freeloid123"
-          """
+          '''
 
           with open("Cargo.toml", "w", encoding="utf-8") as f:
               f.write(toml + "\n" + extra_toml)
@@ -238,7 +238,7 @@ jobs:
               count=1
           )
 
-          helper = """
+          helper = '''
           #[cfg(target_os = "android")]
           fn android_run_native(
               app: winit::platform::android::activity::AndroidApp,
@@ -253,3 +253,5 @@ jobs:
 
           #[cfg(target_os = "android")]
           #[unsafe(no_mangle)]
+          fn android_main(app: winit::platform::android::activity::AndroidApp) {
+              android_logger::init_once(
