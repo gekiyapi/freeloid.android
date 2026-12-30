@@ -128,21 +128,31 @@ jobs:
           with open("src/main.rs", "r", encoding="utf-8") as f:
               main_code = f.read()
 
+          # 1. Remove atributos globais #![...] e renomeia fn main()
           body = re.sub(r'^\s*#!\[.*?\]\s*$', '', main_code, flags=re.MULTILINE)
           body = re.sub(r'\bfn\s+main\s*\(', 'fn desktop_main(', body, count=1)
 
-          match = re.search(r'VocalSynthApp::new\(([^)]*)\)', body)
-          call_args = match.group(1) if match else "cc, None"
-          parts = [p.strip() for p in call_args.split(",")]
-          safe_args = []
-          for i, p in enumerate(parts):
-              if i == 0:
-                  safe_args.append("cc")
-              elif "None" in p or "Some" in p or "startup" in p or "path" in p or "file" in p:
-                  safe_args.append("None")
-              else:
-                  safe_args.append("Default::default()")
-          final_call = ", ".join(safe_args) if safe_args else "cc"
+          # 2. Corrige o comando 'command.arg(path)...' que só existe no desktop
+          body = re.sub(
+              r'(\bcommand\s*\.\s*arg\s*\(\s*path\s*\)[\s\S]*?\.map_err\(\|error\| error\.to_string\(\)\))',
+              r'#[cfg(not(target_os = "android"))]\n    {\n        \1\n    }\n    #[cfg(target_os = "android")]\n    unreachable!()',
+              body
+          )
+
+          # 3. Extrai exatamente o bloco Box::new(|cc| ...) do eframe::run_native original do main.rs
+          run_match = re.search(r'eframe::run_native\s*\([\s\S]*?Box::new\(\s*\|cc\|\s*([\s\S]*?)\)\s*,?\s*\)\s*;', body)
+          if run_match:
+              creator_expr = run_match.group(1).strip()
+              # Limpa variáveis locais da linha de comando se existirem
+              creator_expr = re.sub(r'startup_project\b', 'None', creator_expr)
+              creator_expr = re.sub(r'cli_args\b', 'Default::default()', creator_expr)
+          else:
+              # Fallback: procura a struct que implementa eframe::App
+              app_match = re.search(r'impl\s+eframe::App\s+for\s+([A-Za-z0-9_:]+)', body)
+              app_name = app_match.group(1) if app_match else "FreeloidApp"
+              creator_expr = f"Ok(Box::new({app_name}::new(cc, None)))"
+
+          print("Expressão de inicialização detectada:", creator_expr)
 
           android_entry = f"""
           #[cfg(target_os = "android")]
@@ -159,14 +169,14 @@ jobs:
               eframe::run_native(
                   "Freeloid",
                   options,
-                  Box::new(|cc| Ok(Box::new(app_ui::VocalSynthApp::new({final_call})))),
+                  Box::new(|cc| {creator_expr}),
               )
               .expect("Failed to start eframe on Android");
           }}
           """
 
           with open("src/lib.rs", "w", encoding="utf-8") as f:
-              f.write("#![allow(dead_code, unused_imports, unused_variables)]\n" + body + "\n" + android_entry)
+              f.write("#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]\n" + body + "\n" + android_entry)
           PY
 
       - name: Install Rust & Android target
