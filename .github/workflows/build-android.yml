@@ -23,13 +23,16 @@ jobs:
           fi
           cd freeloid
 
-          # 1. Cria um crate substituto (stub) para o 'rfd' compilar no Android sem erro
+          # 1. Cria o stub do 'rfd' para compilar no Android sem erro
           mkdir -p android_stubs/rfd/src
           cat << 'EOF' > android_stubs/rfd/Cargo.toml
           [package]
           name = "rfd"
           version = "0.15.4"
           edition = "2021"
+
+          [dependencies]
+          raw-window-handle = "0.6"
           EOF
 
           cat << 'EOF' > android_stubs/rfd/src/lib.rs
@@ -75,20 +78,20 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' >> android_stubs/rfd/Cargo.toml
-          [dependencies]
-          raw-window-handle = "0.6"
-          EOF
+          # 2. Injeta o patch do rfd dentro da seção [patch.crates-io] que já existe e adiciona o resto
+          python3 - << 'PY'
+          with open("Cargo.toml", "r", encoding="utf-8") as f:
+              toml = f.read()
 
-          # 2. Atualiza Cargo.toml com patch do rfd e configurações Android
-          cat << 'EOF' >> Cargo.toml
+          if "[patch.crates-io]" in toml:
+              toml = toml.replace("[patch.crates-io]", '[patch.crates-io]\nrfd = { path = "android_stubs/rfd" }', 1)
+          else:
+              toml += '\n[patch.crates-io]\nrfd = { path = "android_stubs/rfd" }\n'
 
+          extra_toml = """
           [lib]
           name = "freeloid"
           crate-type = ["cdylib", "rlib"]
-
-          [patch.crates-io]
-          rfd = { path = "android_stubs/rfd" }
 
           [target.'cfg(target_os = "android")'.dependencies]
           android-activity = { version = "0.6", features = ["native-activity"] }
@@ -105,7 +108,11 @@ jobs:
           min_sdk_version = 24
           target_sdk_version = 34
           compile_sdk_version = 34
-          EOF
+          """
+
+          with open("Cargo.toml", "w", encoding="utf-8") as f:
+              f.write(toml + "\n" + extra_toml)
+          PY
 
           # 3. Cria src/lib.rs reaproveitando os módulos reais do src/main.rs
           python3 - << 'PY'
