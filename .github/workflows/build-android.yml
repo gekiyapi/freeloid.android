@@ -10,7 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,15 +23,14 @@ jobs:
           fi
           cd freeloid
 
-          cat << 'EOF' >> Cargo.toml
+          PLATFORM_VER=$(ls /usr/local/lib/android/sdk/platforms/ | sed 's/android-//' | sort -n | tail -n 1)
+          echo "Plataforma Android detectada: $PLATFORM_VER"
+
+          cat << EOF >> Cargo.toml
 
           [lib]
           name = "freeloid"
           crate-type = ["cdylib", "rlib"]
-
-          [[bin]]
-          name = "freeloid"
-          path = "src/main.rs"
 
           [target.'cfg(target_os = "android")'.dependencies]
           android-activity = { version = "0.6", features = ["native-activity"] }
@@ -44,7 +42,7 @@ jobs:
           label = "Freeloid"
           build_targets = ["aarch64-linux-android"]
           min_sdk_version = 23
-          target_sdk_version = 34
+          target_sdk_version = $PLATFORM_VER
           EOF
 
           cat << 'EOF' > src/lib.rs
