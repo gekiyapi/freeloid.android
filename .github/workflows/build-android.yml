@@ -195,7 +195,7 @@ jobs:
           export RUSTFLAGS="-C link-arg=-lc++_shared -C link-arg=-Wl,--allow-multiple-definition"
           cargo update -p rfd
           set -o pipefail
-          cargo apk build --release 2>&1 | tee build.log
+          cargo apk build --release --lib 2>&1 | tee build.log
 
       - name: Show exact linker error if failed
         if: failure()
