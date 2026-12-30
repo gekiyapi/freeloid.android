@@ -80,7 +80,6 @@ jobs:
           }
           EOF
 
-          # Atualiza Cargo.toml sem duplicar o eframe
           python3 - << 'PY'
           with open("Cargo.toml", "r", encoding="utf-8") as f:
               toml = f.read()
@@ -106,7 +105,7 @@ jobs:
           android-activity = { version = "0.6", features = ["native-activity"] }
           android_logger = "0.14"
           log = "0.4"
-          winit = { path = "vendor/winit", features = ["android-native-activity"] }
+          winit = { version = "0.30.13", features = ["android-native-activity"] }
 
           [package.metadata.android]
           package = "com.freeloid.app"
@@ -123,7 +122,6 @@ jobs:
               f.write(toml + "\n" + extra_toml)
           PY
 
-          # Reaproveita o src/main.rs inteiro dentro de src/lib.rs para manter PianoTool, PitchPointShape e todos os tipos
           python3 - << 'PY'
           import re
 
@@ -185,7 +183,7 @@ jobs:
         working-directory: freeloid
         run: |
           SDKMANAGER=$(find /usr/local/lib/android/sdk/cmdline-tools -name "sdkmanager" | head -n 1)
-          yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
           NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/2* | sort -V | tail -n 1)
           export ANDROID_NDK_ROOT="$NDK_DIR"
           export ANDROID_NDK_HOME="$NDK_DIR"
@@ -196,7 +194,7 @@ jobs:
       - name: Show tail of error if failed
         if: failure()
         working-directory: freeloid
-        run: tail -n 45 build.log
+        run: test -f build.log && tail -n 45 build.log || echo "Sem log gerado"
 
       - name: Upload APK artifact
         if: success()
