@@ -23,6 +23,9 @@ jobs:
           fi
           cd freeloid
 
+          # Gera a chave de assinatura obrigatória para o APK release
+          keytool -genkey -v -keystore release.keystore -alias freeloid -keyalg RSA -keysize 2048 -validity 10000 -storepass freeloid123 -keypass freeloid123 -dname "CN=Freeloid, OU=Dev, O=Freeloid, L=App, S=App, C=BR"
+
           RFD_VER=$(grep -A 2 'name = "rfd"' Cargo.lock | grep 'version =' | head -n 1 | cut -d '"' -f 2)
           [ -z "$RFD_VER" ] && RFD_VER="0.17.2"
 
@@ -116,6 +119,10 @@ jobs:
           min_sdk_version = 26
           target_sdk_version = 34
           compile_sdk_version = 34
+
+          [package.metadata.android.signing.release]
+          path = "release.keystore"
+          keystore_password = "freeloid123"
           """
 
           with open("Cargo.toml", "w", encoding="utf-8") as f:
@@ -191,16 +198,15 @@ jobs:
           NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/2* | sort -V | tail -n 1)
           export ANDROID_NDK_ROOT="$NDK_DIR"
           export ANDROID_NDK_HOME="$NDK_DIR"
-          # Inclui libc++_shared e allow-multiple-definition para o linker Android
           export RUSTFLAGS="-C link-arg=-lc++_shared -C link-arg=-Wl,--allow-multiple-definition"
           cargo update -p rfd
           set -o pipefail
           cargo apk build --release --lib 2>&1 | tee build.log
 
-      - name: Show exact linker error if failed
+      - name: Show exact error if failed
         if: failure()
         working-directory: freeloid
-        run: grep -E "undefined symbol|ld\.lld:|cannot find -l|error:" build.log | tail -n 30
+        run: tail -n 30 build.log
 
       - name: Upload APK artifact
         if: success()
