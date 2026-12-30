@@ -17,7 +17,9 @@ jobs:
       - name: Clone Freeloid v3 (with V4) and apply Mobile Port patch
         run: |
           rm -rf freeloid
-          git clone --depth 1 https://freeloid.com freeloid
+REPO_HOST="https://freeloid.com"
+git clone --depth 1 "https://${REPO_HOST}/irratium/freeloid.git" freeloid
+
           cd freeloid
 
           keytool -genkey -v -keystore release.keystore -alias freeloid -keyalg RSA -keysize 2048 -validity 10000 -storepass freeloid123 -keypass freeloid123 -dname "CN=Freeloid, OU=Dev, O=Freeloid, L=App, S=App, C=BR"
