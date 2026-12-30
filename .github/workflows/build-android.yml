@@ -80,6 +80,7 @@ jobs:
           }
           EOF
 
+          # Atualiza Cargo.toml sem duplicar o eframe
           python3 - << 'PY'
           with open("Cargo.toml", "r", encoding="utf-8") as f:
               toml = f.read()
@@ -88,6 +89,13 @@ jobs:
               toml = toml.replace("[patch.crates-io]", '[patch.crates-io]\nrfd = { path = "android_stubs/rfd" }', 1)
           else:
               toml += '\n[patch.crates-io]\nrfd = { path = "android_stubs/rfd" }\n'
+
+          lines = []
+          for line in toml.splitlines():
+              if line.strip().startswith("eframe") and "features" in line:
+                  line = line.replace("features = [", 'features = ["android-native-activity", ')
+              lines.append(line)
+          toml = "\n".join(lines)
 
           extra_toml = """
           [lib]
@@ -98,7 +106,7 @@ jobs:
           android-activity = { version = "0.6", features = ["native-activity"] }
           android_logger = "0.14"
           log = "0.4"
-          eframe = { version = "0.28.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }
+          winit = { path = "vendor/winit", features = ["android-native-activity"] }
 
           [package.metadata.android]
           package = "com.freeloid.app"
@@ -115,24 +123,18 @@ jobs:
               f.write(toml + "\n" + extra_toml)
           PY
 
+          # Reaproveita o src/main.rs inteiro dentro de src/lib.rs para manter PianoTool, PitchPointShape e todos os tipos
           python3 - << 'PY'
           import re
 
           with open("src/main.rs", "r", encoding="utf-8") as f:
               main_code = f.read()
 
-          # Copia declarações de módulos e imports globais do main.rs, ignorando single_instance
-          mod_lines = []
-          for line in main_code.splitlines():
-              s = line.strip()
-              if (s.startswith("mod ") or s.startswith("pub mod ")) and "single_instance" not in s:
-                  mod_lines.append(line)
-          mods_block = "\n".join(mod_lines)
+          body = re.sub(r'^\s*#!\[.*?\]\s*$', '', main_code, flags=re.MULTILINE)
+          body = re.sub(r'\bfn\s+main\s*\(', 'fn desktop_main(', body, count=1)
 
-          # Descobre como VocalSynthApp::new é chamado no main.rs
-          match = re.search(r'VocalSynthApp::new\(([^)]*)\)', main_code)
+          match = re.search(r'VocalSynthApp::new\(([^)]*)\)', body)
           call_args = match.group(1) if match else "cc, None"
-          # Substitui variáveis locais do main.rs por None ou Default::default()
           parts = [p.strip() for p in call_args.split(",")]
           safe_args = []
           for i, p in enumerate(parts):
@@ -143,16 +145,13 @@ jobs:
               else:
                   safe_args.append("Default::default()")
           final_call = ", ".join(safe_args) if safe_args else "cc"
-          print("Chamada detectada para VocalSynthApp::new:", final_call)
 
-          lib_code = f"""#![allow(dead_code, unused_imports)]
-          {mods_block}
-
+          android_entry = f"""
           #[cfg(target_os = "android")]
           use winit::platform::android::activity::AndroidApp;
 
           #[cfg(target_os = "android")]
-          #[no_mangle]
+          #[unsafe(no_mangle)]
           fn android_main(app: AndroidApp) {{
               android_logger::init_once(
                   android_logger::Config::default().with_max_level(log::LevelFilter::Info),
@@ -167,8 +166,9 @@ jobs:
               .expect("Failed to start eframe on Android");
           }}
           """
+
           with open("src/lib.rs", "w", encoding="utf-8") as f:
-              f.write(lib_code)
+              f.write("#![allow(dead_code, unused_imports, unused_variables)]\n" + body + "\n" + android_entry)
           PY
 
       - name: Install Rust & Android target
