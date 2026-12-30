@@ -191,14 +191,16 @@ jobs:
           NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/2* | sort -V | tail -n 1)
           export ANDROID_NDK_ROOT="$NDK_DIR"
           export ANDROID_NDK_HOME="$NDK_DIR"
+          # Inclui libc++_shared e allow-multiple-definition para o linker Android
+          export RUSTFLAGS="-C link-arg=-lc++_shared -C link-arg=-Wl,--allow-multiple-definition"
           cargo update -p rfd
           set -o pipefail
           cargo apk build --release 2>&1 | tee build.log
 
-      - name: Show exact error if failed
+      - name: Show exact linker error if failed
         if: failure()
         working-directory: freeloid
-        run: grep -n -A 15 "^error" build.log | head -n 40
+        run: grep -E "undefined symbol|ld\.lld:|cannot find -l|error:" build.log | tail -n 30
 
       - name: Upload APK artifact
         if: success()
