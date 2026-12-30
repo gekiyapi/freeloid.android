@@ -23,10 +23,8 @@ jobs:
           fi
           cd freeloid
 
-          # 1. Descobre a versão exata do rfd no Cargo.lock e cria o stub compatível
           RFD_VER=$(grep -A 2 'name = "rfd"' Cargo.lock | grep 'version =' | head -n 1 | cut -d '"' -f 2)
           [ -z "$RFD_VER" ] && RFD_VER="0.17.2"
-          echo "Versão do rfd detectada no Cargo.lock: $RFD_VER"
 
           mkdir -p android_stubs/rfd/src
           cat << EOF > android_stubs/rfd/Cargo.toml
@@ -82,7 +80,6 @@ jobs:
           }
           EOF
 
-          # 2. Injeta o patch do rfd dentro da seção [patch.crates-io] que já existe e adiciona o resto
           python3 - << 'PY'
           with open("Cargo.toml", "r", encoding="utf-8") as f:
               toml = f.read()
@@ -118,13 +115,35 @@ jobs:
               f.write(toml + "\n" + extra_toml)
           PY
 
-          # 3. Cria src/lib.rs reaproveitando os módulos reais do src/main.rs
           python3 - << 'PY'
+          import re
+
           with open("src/main.rs", "r", encoding="utf-8") as f:
               main_code = f.read()
 
-          mod_lines = [line for line in main_code.splitlines() if line.strip().startswith("mod ") or line.strip().startswith("pub mod ")]
+          # Copia declarações de módulos e imports globais do main.rs, ignorando single_instance
+          mod_lines = []
+          for line in main_code.splitlines():
+              s = line.strip()
+              if (s.startswith("mod ") or s.startswith("pub mod ")) and "single_instance" not in s:
+                  mod_lines.append(line)
           mods_block = "\n".join(mod_lines)
+
+          # Descobre como VocalSynthApp::new é chamado no main.rs
+          match = re.search(r'VocalSynthApp::new\(([^)]*)\)', main_code)
+          call_args = match.group(1) if match else "cc, None"
+          # Substitui variáveis locais do main.rs por None ou Default::default()
+          parts = [p.strip() for p in call_args.split(",")]
+          safe_args = []
+          for i, p in enumerate(parts):
+              if i == 0:
+                  safe_args.append("cc")
+              elif "None" in p or "Some" in p or "startup" in p or "path" in p or "file" in p:
+                  safe_args.append("None")
+              else:
+                  safe_args.append("Default::default()")
+          final_call = ", ".join(safe_args) if safe_args else "cc"
+          print("Chamada detectada para VocalSynthApp::new:", final_call)
 
           lib_code = f"""#![allow(dead_code, unused_imports)]
           {mods_block}
@@ -143,7 +162,7 @@ jobs:
               eframe::run_native(
                   "Freeloid",
                   options,
-                  Box::new(|cc| Ok(Box::new(app_ui::VocalSynthApp::new(cc, None)))),
+                  Box::new(|cc| Ok(Box::new(app_ui::VocalSynthApp::new({final_call})))),
               )
               .expect("Failed to start eframe on Android");
           }}
@@ -156,11 +175,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: freeloid
 
       - name: Install cargo-apk
         uses: taiki-e/install-action@v2
@@ -176,9 +190,16 @@ jobs:
           export ANDROID_NDK_ROOT="$NDK_DIR"
           export ANDROID_NDK_HOME="$NDK_DIR"
           cargo update -p rfd
-          cargo apk build --release
+          set -o pipefail
+          cargo apk build --release 2>&1 | tee build.log
+
+      - name: Show tail of error if failed
+        if: failure()
+        working-directory: freeloid
+        run: tail -n 45 build.log
 
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: freeloid-android-apk
